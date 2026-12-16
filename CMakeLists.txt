@@ -10,6 +10,7 @@ add_compile_options(-Wall -Wextra -Wpedantic -O2)
 add_library(kv_core
     src/storage/kv_store.cpp
     src/storage/aof.cpp
+    src/protocol/resp.cpp
 )
 target_include_directories(kv_core PUBLIC src)
 
@@ -21,3 +22,6 @@ target_link_libraries(test_kv_store PRIVATE kv_core)
 
 add_executable(test_aof tests/test_aof.cpp)
 target_link_libraries(test_aof PRIVATE kv_core)
+
+add_executable(test_resp tests/test_resp.cpp)
+target_link_libraries(test_resp PRIVATE kv_core)
