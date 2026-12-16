@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <optional>
 #include <random>
@@ -29,9 +30,14 @@ public:
 
     // Redis-style active expiration: samples up to `sample_size` volatile keys,
     // repeating while >25% are expired (bounded by `max_iterations`).
-    // Returns keys deleted so the server can propagate DEL to AOF/replicas.
     std::vector<std::string> active_expire_cycle(std::size_t sample_size = 20,
                                                  std::size_t max_iterations = 16);
+
+    // Iterates all live (non-expired) keys without mutating memory (CoW-friendly for fork()).
+    void for_each_live(
+        const std::function<void(const std::string& key,
+                                 const std::string& value,
+                                 std::optional<int64_t> remaining_ttl_sec)>& fn) const;
 
     void flush();
 
