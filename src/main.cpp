@@ -34,26 +34,20 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    std::signal(SIGPIPE, SIG_IGN);
-    std::signal(SIGINT, handle_signal);
-    std::signal(SIGTERM, handle_signal);
-
     mini_redis::KVStore store(max_keys);
     mini_redis::AOF aof(aof_file);
 
-    if (!aof.replay(store)) {
-        std::cerr << "Failed to replay AOF file: " << aof_file << "\n";
-        return 1;
+    std::size_t replayed = aof.replay(store);
+    if (replayed > 0) {
+        std::cout << "Replayed " << replayed << " commands from " << aof_file << "\n";
     }
-    std::cout << "Loaded " << store.size() << " keys from " << aof_file << "\n";
 
     mini_redis::Server server(port, store, aof);
     g_server = &server;
+    std::signal(SIGINT, handle_signal);
+    std::signal(SIGTERM, handle_signal);
 
-    if (!server.run()) {
-        return 1;
-    }
-
-    std::cout << "mini-redis shut down cleanly.\n";
-    return 0;
+    bool ok = server.run();
+    g_server = nullptr;
+    return ok ? 0 : 1;
 }
