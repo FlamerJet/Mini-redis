@@ -1,0 +1,66 @@
+# Mini-Redis (C++20)
+
+![C++20 Build & Test](https://github.com/FlamerJet/mini-redis/actions/workflows/ci.yml/badge.svg)
+
+A single-threaded, event-driven, in-memory key-value database server written from scratch in **C++20** for Linux. Compatible with official `redis-cli` and `redis-benchmark` over the RESP2 wire protocol.
+
+## Architecture
+
+```text
+[redis-cli / Clients]
+         │  TCP + RESP2 Wire Protocol
+         ▼
+┌──────────────────────────────┐
+│  Network Layer (src/net/)    │  Non-blocking sockets + Linux epoll + TCP_NODELAY
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐
+│  Protocol Layer (protocol/)  │  Stream-safe RESP2 parser & encoder (pipelining)
+└──────────────┬───────────────┘
+               ▼
+┌──────────────────────────────┐     ┌──────────────────────────────┐
+│  Storage Engine (storage/)   │────▶│  Persistence (storage/aof)   │
+│  O(1) Hash Map + LRU + TTL   │     │  RESP2 Append-Only File      │
+└──────────────────────────────┘     └──────────────────────────────┘
+```
+
+See [docs/decisions.md](docs/decisions.md) for the engineering trade-offs behind each layer.
+
+## Core Features
+- **O(1) Storage & LRU Eviction:** `std::unordered_map` indexed directly into `std::list` iterators with zero-allocation `std::list::splice()` promotion.
+- **Monotonic TTL Expiration:** Lazy key expiration backed by `std::chrono::steady_clock` (immune to wall-clock/NTP jumps).
+- **Crash Recovery (AOF):** Logs mutating commands (`SET`, `DEL`, `EXPIRE`, `FLUSHDB`) in binary-safe RESP2 format and replays them on startup.
+- **Non-Blocking Event Loop:** Single-threaded Linux `epoll` TCP server supporting concurrent connections and command pipelining.
+- **Supported Commands:** `PING`, `ECHO`, `SET` (with `EX`), `GET`, `DEL`, `EXISTS`, `EXPIRE`, `TTL`, `DBSIZE`, `FLUSHDB`, `INFO`, `COMMAND`, `QUIT`.
+
+## Benchmarks (`redis-benchmark`)
+Measured locally on Linux loopback (`127.0.0.1:6379`) with 50 concurrent clients:
+
+| Workload | Command | Throughput (req/sec) | Median Latency (`p50`) |
+| :--- | :--- | ---: | ---: |
+| Standard (`-n 50000 -c 50`) | `SET` | 236,966 | 0.103 ms |
+| Standard (`-n 50000 -c 50`) | `GET` | 242,718 | 0.111 ms |
+| Pipelined (`-n 100000 -c 50 -P 16`) | `SET` | 1,000,000 | 0.791 ms |
+| Pipelined (`-n 100000 -c 50 -P 16`) | `GET` | 3,333,333 | 0.127 ms |
+
+## Build & Run
+
+```bash
+# Configure and build (C++20, -O2)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+
+# Run unit tests
+./build/test_kv_store
+./build/test_aof
+./build/test_resp
+
+# Start the server
+./build/mini_redis --port 6379 --max-keys 100000 --aof appendonly.aof
+```
+
+### Docker
+```bash
+docker build -t mini-redis .
+docker run -p 6379:6379 mini-redis
+```
