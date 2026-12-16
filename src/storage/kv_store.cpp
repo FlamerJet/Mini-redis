@@ -183,13 +183,34 @@ std::vector<std::string> KVStore::active_expire_cycle(std::size_t sample_size,
             }
         }
 
-        // Stop if 25% or fewer of the sampled keys were expired
         if (expired_in_round * 4 <= to_check) {
             break;
         }
     }
 
     return deleted_keys;
+}
+
+void KVStore::for_each_live(
+    const std::function<void(const std::string& key,
+                             const std::string& value,
+                             std::optional<int64_t> remaining_ttl_sec)>& fn) const {
+    auto now = Clock::now();
+    for (const auto& node : lru_list_) {
+        if (node.expires_at.has_value()) {
+            if (now >= *node.expires_at) {
+                continue;
+            }
+            auto rem = std::chrono::duration_cast<std::chrono::seconds>(
+                *node.expires_at - now).count();
+            if (rem <= 0) {
+                continue;
+            }
+            fn(node.key, node.value, rem);
+        } else {
+            fn(node.key, node.value, std::nullopt);
+        }
+    }
 }
 
 void KVStore::flush() {

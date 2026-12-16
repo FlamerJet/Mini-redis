@@ -125,10 +125,10 @@ bool Server::run() {
 
     running_ = true;
     std::cout << "mini-redis listening on 0.0.0.0:" << port_
-              << " (epoll, single-threaded, active-ttl 10Hz)\n";
+              << " (epoll, single-threaded, active-ttl 10Hz, bgrewriteaof)\n";
 
     std::array<epoll_event, 128> events{};
-    auto last_expire_tick = std::chrono::steady_clock::now();
+    auto last_tick = std::chrono::steady_clock::now();
 
     while (running_) {
         int n = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), 100);
@@ -163,14 +163,17 @@ bool Server::run() {
             }
         }
 
-        // 10 Hz Active TTL Expiration cycle (every 100ms)
+        // 10 Hz background maintenance: active TTL sweep + BGREWRITEAOF child reaping
         auto now = std::chrono::steady_clock::now();
-        if (now - last_expire_tick >= std::chrono::milliseconds(100)) {
+        if (now - last_tick >= std::chrono::milliseconds(100)) {
             auto expired = store_.active_expire_cycle();
             for (const auto& key : expired) {
                 aof_.append({"DEL", key});
             }
-            last_expire_tick = now;
+            if (aof_.poll_rewrite()) {
+                std::cout << "Background AOF rewrite completed and swapped atomically.\n";
+            }
+            last_tick = now;
         }
     }
 
@@ -411,12 +414,21 @@ std::string Server::execute_command(const std::vector<std::string>& args, bool& 
         return encode_simple_string("OK");
     }
 
+    if (cmd == "BGREWRITEAOF") {
+        if (aof_.start_rewrite(store_)) {
+            return encode_simple_string("Background append only file rewriting started");
+        }
+        return encode_error("ERR Background append only file rewriting already in progress");
+    }
+
     if (cmd == "INFO") {
         std::string info =
             "keys:" + std::to_string(store_.size()) + "\r\n" +
             "volatile_keys:" + std::to_string(store_.volatile_count()) + "\r\n" +
             "expired_keys:" + std::to_string(store_.expired_count()) + "\r\n" +
             "evictions:" + std::to_string(store_.eviction_count()) + "\r\n" +
+            "aof_rewrite_in_progress:" + std::string(aof_.is_rewriting() ? "1" : "0") + "\r\n" +
+            "aof_rewrites:" + std::to_string(aof_.rewrite_count()) + "\r\n" +
             "connected_clients:" + std::to_string(clients_.size()) + "\r\n";
         return encode_bulk_string(info);
     }
