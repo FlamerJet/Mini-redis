@@ -3,8 +3,8 @@
 #include "storage/kv_store.hpp"
 
 #include <arpa/inet.h>
-#include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <netinet/in.h>
@@ -14,29 +14,40 @@
 #include <unistd.h>
 #include <vector>
 
+#define REQUIRE(cond)                                                              \
+    do {                                                                           \
+        if (!(cond)) {                                                             \
+            std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__                  \
+                      << " assertion failed: " #cond "\n";                         \
+            std::exit(1);                                                          \
+        }                                                                          \
+    } while (0)
+
 namespace {
 
 std::string send_cmd(uint16_t port, const std::vector<std::string>& args) {
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    assert(fd >= 0);
+    REQUIRE(fd >= 0);
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
     ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
 
-    assert(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    int rc = ::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    REQUIRE(rc == 0);
 
     std::string req = "*" + std::to_string(args.size()) + "\r\n";
     for (const auto& a : args) {
         req += "$" + std::to_string(a.size()) + "\r\n" + a + "\r\n";
     }
-    assert(::send(fd, req.data(), req.size(), 0) == static_cast<ssize_t>(req.size()));
+    ssize_t sent = ::send(fd, req.data(), req.size(), 0);
+    REQUIRE(sent == static_cast<ssize_t>(req.size()));
 
     char buf[4096];
     ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
     ::close(fd);
-    assert(n > 0);
+    REQUIRE(n > 0);
     return std::string(buf, static_cast<std::size_t>(n));
 }
 
@@ -64,31 +75,31 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
     // 1. Seed primary BEFORE replication starts (tests full PSYNC snapshot)
-    assert(send_cmd(16379, {"SET", "initial", "snapshot_val"}) == "+OK\r\n");
+    REQUIRE(send_cmd(16379, {"SET", "initial", "snapshot_val"}) == "+OK\r\n");
 
     // 2. Attach replica to primary
-    assert(send_cmd(16380, {"REPLICAOF", "127.0.0.1", "16379"}) == "+OK\r\n");
+    REQUIRE(send_cmd(16380, {"REPLICAOF", "127.0.0.1", "16379"}) == "+OK\r\n");
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    assert(send_cmd(16380, {"GET", "initial"}) == "$12\r\nsnapshot_val\r\n");
+    REQUIRE(send_cmd(16380, {"GET", "initial"}) == "$12\r\nsnapshot_val\r\n");
 
     // 3. Stream live writes and deletes from primary to replica
-    assert(send_cmd(16379, {"SET", "live", "streamed"}) == "+OK\r\n");
+    REQUIRE(send_cmd(16379, {"SET", "live", "streamed"}) == "+OK\r\n");
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
-    assert(send_cmd(16380, {"GET", "live"}) == "$8\r\nstreamed\r\n");
+    REQUIRE(send_cmd(16380, {"GET", "live"}) == "$8\r\nstreamed\r\n");
 
-    assert(send_cmd(16379, {"DEL", "initial"}) == ":1\r\n");
+    REQUIRE(send_cmd(16379, {"DEL", "initial"}) == ":1\r\n");
     std::this_thread::sleep_for(std::chrono::milliseconds(80));
-    assert(send_cmd(16380, {"GET", "initial"}) == "$-1\r\n");
+    REQUIRE(send_cmd(16380, {"GET", "initial"}) == "$-1\r\n");
 
     // 4. Verify replica rejects direct writes (READONLY)
     std::string ro = send_cmd(16380, {"SET", "illegal", "write"});
-    assert(ro.find("-READONLY") == 0);
+    REQUIRE(ro.find("-READONLY") == 0);
 
     // 5. Promote replica to primary (failover) and verify writes succeed
-    assert(send_cmd(16380, {"REPLICAOF", "NO", "ONE"}) == "+OK\r\n");
-    assert(send_cmd(16380, {"SET", "promoted", "master"}) == "+OK\r\n");
-    assert(send_cmd(16380, {"GET", "promoted"}) == "$6\r\nmaster\r\n");
+    REQUIRE(send_cmd(16380, {"REPLICAOF", "NO", "ONE"}) == "+OK\r\n");
+    REQUIRE(send_cmd(16380, {"SET", "promoted", "master"}) == "+OK\r\n");
+    REQUIRE(send_cmd(16380, {"GET", "promoted"}) == "$6\r\nmaster\r\n");
 
     primary.stop();
     replica.stop();
