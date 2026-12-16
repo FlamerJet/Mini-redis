@@ -7,7 +7,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_compile_options(-Wall -Wextra -Wpedantic -O2)
 
-add_library(kv_core src/storage/kv_store.cpp)
+add_library(kv_core
+    src/storage/kv_store.cpp
+    src/storage/aof.cpp
+)
 target_include_directories(kv_core PUBLIC src)
 
 add_executable(mini_redis src/main.cpp)
@@ -15,3 +18,6 @@ target_link_libraries(mini_redis PRIVATE kv_core)
 
 add_executable(test_kv_store tests/test_kv_store.cpp)
 target_link_libraries(test_kv_store PRIVATE kv_core)
+
+add_executable(test_aof tests/test_aof.cpp)
+target_link_libraries(test_aof PRIVATE kv_core)
