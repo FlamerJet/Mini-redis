@@ -96,7 +96,7 @@ std::size_t AOF::replay(KVStore& store) {
     while (offset < content.size()) {
         std::string_view remaining(content.data() + offset, content.size() - offset);
         ParseResult parsed = parse_command(remaining);
-        if (parsed.status != ParseStatus::Ok) {
+        if (parsed.status == ParseStatus::Incomplete || parsed.status == ParseStatus::Error) {
             break;
         }
         offset += parsed.consumed;
