@@ -11,6 +11,7 @@ add_library(kv_core
     src/storage/kv_store.cpp
     src/storage/aof.cpp
     src/protocol/resp.cpp
+    src/net/server.cpp
 )
 target_include_directories(kv_core PUBLIC src)
 
