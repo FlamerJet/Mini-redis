@@ -26,3 +26,7 @@ target_link_libraries(test_aof PRIVATE kv_core)
 
 add_executable(test_resp tests/test_resp.cpp)
 target_link_libraries(test_resp PRIVATE kv_core)
+
+find_package(Threads REQUIRED)
+add_executable(test_replication tests/test_replication.cpp)
+target_link_libraries(test_replication PRIVATE kv_core Threads::Threads)
