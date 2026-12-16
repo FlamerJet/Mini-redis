@@ -7,6 +7,7 @@
 #include <array>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
@@ -124,9 +125,10 @@ bool Server::run() {
 
     running_ = true;
     std::cout << "mini-redis listening on 0.0.0.0:" << port_
-              << " (epoll, single-threaded)\n";
+              << " (epoll, single-threaded, active-ttl 10Hz)\n";
 
     std::array<epoll_event, 128> events{};
+    auto last_expire_tick = std::chrono::steady_clock::now();
 
     while (running_) {
         int n = ::epoll_wait(epoll_fd_, events.data(), static_cast<int>(events.size()), 100);
@@ -159,6 +161,16 @@ bool Server::run() {
             if ((ev & EPOLLOUT) && clients_.contains(fd)) {
                 handle_write(fd);
             }
+        }
+
+        // 10 Hz Active TTL Expiration cycle (every 100ms)
+        auto now = std::chrono::steady_clock::now();
+        if (now - last_expire_tick >= std::chrono::milliseconds(100)) {
+            auto expired = store_.active_expire_cycle();
+            for (const auto& key : expired) {
+                aof_.append({"DEL", key});
+            }
+            last_expire_tick = now;
         }
     }
 
@@ -402,6 +414,8 @@ std::string Server::execute_command(const std::vector<std::string>& args, bool& 
     if (cmd == "INFO") {
         std::string info =
             "keys:" + std::to_string(store_.size()) + "\r\n" +
+            "volatile_keys:" + std::to_string(store_.volatile_count()) + "\r\n" +
+            "expired_keys:" + std::to_string(store_.expired_count()) + "\r\n" +
             "evictions:" + std::to_string(store_.eviction_count()) + "\r\n" +
             "connected_clients:" + std::to_string(clients_.size()) + "\r\n";
         return encode_bulk_string(info);
