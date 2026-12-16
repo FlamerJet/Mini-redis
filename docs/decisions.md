@@ -10,12 +10,14 @@
 - **Why:** `std::list` guarantees iterator stability across insertions, deletions of other nodes, and `splice()` moves. Reordering on `GET`/`SET` rewires 4 pointers with zero heap allocations.
 - **Trade-off:** Higher per-node memory overhead than an intrusive list or open-addressed table.
 
-## 3. Lazy TTL Expiration with `std::chrono::steady_clock`
-- **Decision:** Check expiration on key access (`GET`, `TTL`, `EXPIRE`) using monotonic `steady_clock`.
-- **Why:** `steady_clock` is immune to NTP/wall-clock jumps. Lazy expiration keeps the main loop simple without background timer threads.
-- **Limitation:** Unaccessed expired keys remain in RAM until evicted or read (future work: periodic random sampling like Redis).
+## 3. Hybrid Lazy + 10 Hz Active TTL Expiration (`steady_clock`)
+- **Decision:** Combine lazy expiration on key access with a 10 Hz adaptive sampling cycle inside the `epoll` loop, backed by an O(1) swap-and-pop vector of volatile keys and monotonic `steady_clock`.
+- **Why:** `steady_clock` is immune to NTP/wall-clock jumps. Adaptive sampling (20 random keys, repeating while >25% are expired) reclaims RAM from unread expired keys without background threads or mutexes.
 
-## 4. RESP2-Formatted AOF Persistence
-- **Decision:** Log mutating commands (`SET`, `DEL`, `EXPIRE`, `FLUSHDB`) in length-prefixed RESP2 format.
-- **Why:** Binary-safe (spaces and newlines inside values cannot corrupt the log) and reuses the wire protocol format for crash recovery.
-- **Trade-off:** Flushing on every write prioritizes durability over peak write throughput; AOF compaction/rewriting is left for `v1.1`.
+## 4. RESP2 AOF Persistence & `BGREWRITEAOF` via Linux `fork()`
+- **Decision:** Log mutating commands in binary-safe RESP2 format, and compact the log asynchronously via `fork()` (Copy-on-Write) + parent write buffering + `fsync()` + atomic POSIX `rename()`.
+- **Why:** `fork()` lets the child snapshot live keys while the parent keeps serving clients without locks. Buffering concurrent writes and swapping with `rename()` guarantees zero lost writes and crash safety.
+
+## 5. Primary–Replica Replication (`REPLICAOF` / `PSYNC`)
+- **Decision:** Single-threaded asynchronous replication over RESP2. Replicas request a full `PSYNC` snapshot, receive a live write stream (`MSG_NOSIGNAL`), enforce `-READONLY` on client writes, and support instant promotion via `REPLICAOF NO ONE`.
+- **Trade-off:** Asynchronous streaming maximizes primary throughput with eventual consistency; partial resync offsets (`psync2`) are left for future work.
